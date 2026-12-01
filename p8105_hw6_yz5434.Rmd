@@ -60,9 +60,176 @@ baltimore_results |>
   knitr::kable(digits = 3)
 ```
 
-In Baltimore, after adjusting for victim age and race, the odds of solving homicides involving male victims are `r round(baltimore_results$OR, 3)` times those involving female victims (95% CI: `r round(baltimore_results$CI_lower, 3)`, `r round(baltimore_results$CI_upper, 3)`). This suggests that homicides involving male victims have `r round((1 - baltimore_results$OR) * 100, 1)`% lower odds of being solved. The confidence interval does not include 1, indicating a statistically significant association.
+In Baltimore, after adjusting for victim age and race, the odds of solving homicides involving male victims are `r round(baltimore_results$OR, 3)` times those involving female victims (95% CI: `r round(baltimore_results$CI_lower, 3)`, `r round(baltimore_results$CI_upper, 3)`). This suggests that homicides involving male victims have `r round((1 - baltimore_results$OR) * 100, 1)`% lower odds of being solved. The confidence interval does not include 1, which indicates a statistically significant association.
 
 
+```{r}
+city_results =
+  homicide_df |>
+  nest(data = -city_state) |>
+  mutate(
+    models = map(
+      data,
+      \(df) glm(
+        resolved ~ victim_age + victim_race + victim_sex,
+        data = df,
+        family = binomial()
+      )
+    ),
+    results = map(models, \(model) broom::tidy(model, conf.int = TRUE))
+  ) |>
+  select(city_state, results) |>
+  unnest(results) |>
+  filter(term == "victim_sexMale") |>
+  mutate(
+    OR = exp(estimate),
+    CI_lower = exp(conf.low),
+    CI_upper = exp(conf.high)
+  ) |>
+  select(city_state, OR, CI_lower, CI_upper)
+
+city_results
+```
 
 
+```{r, fig.width=10, fig.height=12}
+city_results |>
+  mutate(city_state = fct_reorder(city_state, OR)) |>
+  ggplot(aes(x = OR, y = city_state)) +
+  geom_point() +
+  geom_errorbar(aes(xmin = CI_lower, xmax = CI_upper),
+                width = 0.3) +
+  geom_vline(xintercept = 1, linetype = "dashed") +
+  labs(
+    title = "Adjusted Odds Ratios for Solving Homicides by City",
+    x = "Adjusted Odds Ratio (Male vs. Female)",
+    y = "City",
+    caption = "Error bars represent 95% confidence intervals."
+  ) +
+  theme_minimal()
+```
 
+```{r}
+city_summary =
+  city_results |>
+  summarize(
+    total_cities = n(),
+    OR_below_one = sum(OR < 1),
+    significant_lower = sum(CI_upper < 1),
+    significant_higher = sum(CI_lower > 1),
+    not_significant = sum(CI_lower <= 1 & CI_upper >= 1)
+  )
+
+city_summary
+```
+
+The plot shows that `r city_summary$OR_below_one` out of `r city_summary$total_cities` cities have estimated odds ratios below 1, suggesting that homicides involving male victims generally have lower odds of being solved than those involving female victims after adjusting for victim age and race. In `r city_summary$significant_lower` cities, the 95% confidence intervals are entirely below 1, indicating statistically significantly lower odds for male victims. None of the cities have confidence intervals entirely above 1, while the remaining `r city_summary$not_significant` cities show no statistically significant difference. The estimated odds ratios and the widths of the confidence intervals vary across cities.
+
+
+## Problem 2
+```{r}
+library(p8105.datasets)
+data("weather_df")
+
+set.seed(1)
+```
+
+```{r}
+bootstrap_results =
+  weather_df |>
+  modelr::bootstrap(n = 5000) |>
+  mutate(
+    models = map(
+      strap,
+      \(df) lm(tmax ~ tmin + prcp, data = df)
+    ),
+    results = map(models, broom::tidy),
+    glance_results = map(models, broom::glance)
+  ) |>
+  select(-strap, -models)
+
+bootstrap_results
+```
+
+
+```{r}
+r_squared_df =
+  bootstrap_results |>
+  select(.id, glance_results) |>
+  unnest(glance_results) |>
+  select(.id, r.squared)
+
+r_squared_df
+```
+
+```{r}
+beta_ratio_df =
+  bootstrap_results |>
+  select(.id, results) |>
+  unnest(results) |>
+  filter(term %in% c("tmin", "prcp")) |>
+  select(.id, term, estimate) |>
+  pivot_wider(
+    names_from = term,
+    values_from = estimate
+  ) |>
+  mutate(beta_ratio = tmin / prcp) |>
+  select(.id, beta_ratio)
+
+beta_ratio_df
+```
+
+
+```{r}
+r_squared_df |>
+  ggplot(aes(x = r.squared)) +
+  geom_density() +
+  labs(
+    title = "Bootstrap Distribution of R-squared",
+    x = "R-squared",
+    y = "Density"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+beta_ratio_df |>
+  ggplot(aes(x = beta_ratio)) +
+  geom_density() +
+  labs(
+    title = "Bootstrap Distribution of Coefficient Ratio",
+    x = expression(hat(beta)[1] / hat(beta)[2]),
+    y = "Density"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+r_squared_ci =
+  r_squared_df |>
+  summarize(
+    mean_estimate = mean(r.squared),
+    CI_lower = quantile(r.squared, 0.025),
+    CI_upper = quantile(r.squared, 0.975)
+  )
+
+r_squared_ci |>
+  knitr::kable(digits = 4)
+```
+
+```{r}
+beta_ratio_ci =
+  beta_ratio_df |>
+  summarize(
+    mean_estimate = mean(beta_ratio),
+    CI_lower = quantile(beta_ratio, 0.025),
+    CI_upper = quantile(beta_ratio, 0.975)
+  )
+
+beta_ratio_ci |>
+  knitr::kable(digits = 3)
+```
+
+The bootstrap distribution of $r^2$ is approximately bell-shaped with a slight left skew, centered around `r round(r_squared_ci$mean_estimate, 4)`. The distribution is concentrated within a narrow range, suggesting that the estimates of $r^2$ are relatively stable. The 95% bootstrap confidence interval is (`r round(r_squared_ci$CI_lower, 4)`, `r round(r_squared_ci$CI_upper, 4)`).
+
+The bootstrap distribution of $\hat{\beta}_1 / \hat{\beta}_2$ is left-skewed with a long left tail and has a mean of `r round(beta_ratio_ci$mean_estimate, 3)`. The distribution shows considerable variability. The 95% bootstrap confidence interval is (`r round(beta_ratio_ci$CI_lower, 3)`, `r round(beta_ratio_ci$CI_upper, 3)`). The entire confidence interval is negative.
