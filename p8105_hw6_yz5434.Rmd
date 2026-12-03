@@ -230,6 +230,166 @@ beta_ratio_ci |>
   knitr::kable(digits = 3)
 ```
 
-The bootstrap distribution of $r^2$ is approximately bell-shaped with a slight left skew, centered around `r round(r_squared_ci$mean_estimate, 4)`. The distribution is concentrated within a narrow range, suggesting that the estimates of $r^2$ are relatively stable. The 95% bootstrap confidence interval is (`r round(r_squared_ci$CI_lower, 4)`, `r round(r_squared_ci$CI_upper, 4)`).
+The bootstrap distribution of $r^2$ is approximately bell-shaped with a slight left skew, centered around `r round(r_squared_ci$mean_estimate, 4)`. The distribution is concentrated within a narrow range. It suggests that the estimates of $r^2$ are relatively stable. The 95% bootstrap confidence interval is (`r round(r_squared_ci$CI_lower, 4)`, `r round(r_squared_ci$CI_upper, 4)`).
 
 The bootstrap distribution of $\hat{\beta}_1 / \hat{\beta}_2$ is left-skewed with a long left tail and has a mean of `r round(beta_ratio_ci$mean_estimate, 3)`. The distribution shows considerable variability. The 95% bootstrap confidence interval is (`r round(beta_ratio_ci$CI_lower, 3)`, `r round(beta_ratio_ci$CI_upper, 3)`). The entire confidence interval is negative.
+
+## Problem 3
+
+```{r}
+birthweight_df =
+  read_csv("data/birthweight.csv", show_col_types = FALSE) |>
+  janitor::clean_names() |>
+  mutate(
+    babysex = factor(
+      babysex,
+      levels = c(1, 2),
+      labels = c("Male", "Female")
+    ),
+    frace = factor(
+      frace,
+      levels = c(1, 2, 3, 4, 8, 9),
+      labels = c("White", "Black", "Asian", 
+                 "Puerto Rican", "Other", "Unknown")
+    ),
+    mrace = factor(
+      mrace,
+      levels = c(1, 2, 3, 4, 8),
+      labels = c("White", "Black", "Asian", 
+                 "Puerto Rican", "Other")
+    ),
+    malform = factor(
+      malform,
+      levels = c(0, 1),
+      labels = c("Absent", "Present")
+    )
+  )
+```
+
+```{r}
+birthweight_df |>
+  summarize(across(everything(), \(x) sum(is.na(x))))
+```
+
+The cleaned dataset contains `r nrow(birthweight_df)` observations and `r ncol(birthweight_df)` variables, with `r sum(is.na(birthweight_df))` missing values. Categorical variables, including baby's sex, father's race, mother's race, and malformation status, are converted to factors.
+
+
+The proposed model is based on a hypothesized relationship between birthweight and infant, pregnancy, and maternal characteristics. Head circumference, birth length, and baby's sex are included to account for infant characteristics. Gestational age, smoking during pregnancy, and maternal weight gain are included because they may be associated with fetal development. Maternal pre-pregnancy weight and height are also included as potential predictors of birthweight.
+
+```{r}
+fit_proposed =
+  birthweight_df |>
+  lm(
+    bwt ~ bhead + blength + babysex + gaweeks +
+      smoken + ppwt + wtgain + mheight,
+    data = _
+  )
+
+fit_proposed |>
+  broom::tidy() |>
+  knitr::kable(digits = 3)
+```
+
+
+```{r}
+birthweight_df |>
+  modelr::add_predictions(fit_proposed) |>
+  modelr::add_residuals(fit_proposed) |>
+  ggplot(aes(x = pred, y = resid)) +
+  geom_point(alpha = 0.3) +
+  geom_hline(yintercept = 0, linetype = "dashed") +
+  labs(
+    title = "Residuals vs. Fitted Values",
+    x = "Fitted Birthweight (grams)",
+    y = "Residuals (grams)"
+  ) +
+  theme_minimal()
+```
+
+The residuals are generally centered around zero, with most fitted birthweights between 2500 and 4000 grams. There is no strong systematic pattern in the main cluster of observations. However, several outliers are present, particularly at lower fitted values, and the spread of residuals is not entirely constant. This suggests that the proposed linear model provides a reasonable fit for most observations but may not fit some observations well.
+
+
+```{r}
+set.seed(1)
+
+cv_df =
+  modelr::crossv_mc(birthweight_df, 100) |>
+  mutate(
+    train = map(train, as_tibble),
+    test = map(test, as_tibble)
+  )
+
+cv_df
+```
+
+
+```{r}
+cv_df =
+  cv_df |>
+  mutate(
+    proposed_mod = map(
+      train,
+      \(df) lm(
+        bwt ~ bhead + blength + babysex + gaweeks +
+          smoken + ppwt + wtgain + mheight,
+        data = df
+      )
+    ),
+    main_mod = map(
+      train,
+      \(df) lm(bwt ~ blength + gaweeks, data = df)
+    ),
+    interaction_mod = map(
+      train,
+      \(df) lm(bwt ~ bhead * blength * babysex, data = df)
+    )
+  ) |>
+  mutate(
+    rmse_proposed = map2_dbl(proposed_mod, test, modelr::rmse),
+    rmse_main = map2_dbl(main_mod, test, modelr::rmse),
+    rmse_interaction = map2_dbl(interaction_mod, test, modelr::rmse)
+  )
+
+cv_df
+```
+
+
+```{r}
+cv_df |>
+  select(starts_with("rmse")) |>
+  pivot_longer(
+    everything(),
+    names_to = "model",
+    values_to = "rmse",
+    names_prefix = "rmse_"
+  ) |>
+  mutate(model = fct_reorder(model, rmse)) |>
+  ggplot(aes(x = model, y = rmse)) +
+  geom_violin() +
+  labs(
+    title = "Cross-Validated Prediction Errors",
+    x = "Model",
+    y = "RMSE (grams)"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+cv_summary =
+  cv_df |>
+  summarize(
+    proposed = mean(rmse_proposed),
+    main = mean(rmse_main),
+    interaction = mean(rmse_interaction)
+  )
+
+cv_summary |>
+  knitr::kable(digits = 3)
+```
+
+Based on 100 iterations of Monte Carlo cross-validation, the proposed model has the lowest mean RMSE of `r round(cv_summary$proposed, 3)` grams, followed by the interaction model with a mean RMSE of `r round(cv_summary$interaction, 3)` grams and the main effects model with a mean RMSE of `r round(cv_summary$main, 3)` grams.
+
+The violin plot shows that the proposed model generally has lower prediction errors than the other two models, although its RMSE distribution overlaps with that of the interaction model. The main effects model has substantially higher prediction errors. Therefore, the proposed model provides the best predictive performance among the three models.
+
+
+
