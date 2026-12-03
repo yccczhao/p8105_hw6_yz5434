@@ -12,7 +12,7 @@ library(tidyverse)
 
 ```{r}
 homicide_df = 
-  read_csv("data/homicide-data.csv", na = c("", "Unknown")) |>
+  read_csv("data/homicide-data.csv", na = c("", "Unknown"), show_col_types = FALSE) |>
   mutate(
     city_state = str_c(city, state, sep = ", "),
     resolved = if_else(disposition == "Closed by arrest", 1, 0),
@@ -123,7 +123,7 @@ city_summary =
 city_summary
 ```
 
-The plot shows that `r city_summary$OR_below_one` out of `r city_summary$total_cities` cities have estimated odds ratios below 1, suggesting that homicides involving male victims generally have lower odds of being solved than those involving female victims after adjusting for victim age and race. In `r city_summary$significant_lower` cities, the 95% confidence intervals are entirely below 1, indicating statistically significantly lower odds for male victims. None of the cities have confidence intervals entirely above 1, while the remaining `r city_summary$not_significant` cities show no statistically significant difference. The estimated odds ratios and the widths of the confidence intervals vary across cities.
+The plot shows that `r city_summary$OR_below_one` out of `r city_summary$total_cities` cities have estimated odds ratios below 1, which  suggests that homicides involving male victims generally have lower odds of being solved than those involving female victims after adjusting for victim age and race. In `r city_summary$significant_lower` cities, the 95% confidence intervals are entirely below 1, indicating statistically significantly lower odds for male victims. None of the cities have confidence intervals entirely above 1, while the remaining `r city_summary$not_significant` cities show no statistically significant difference. The estimated odds ratios and the widths of the confidence intervals vary across cities.
 
 
 ## Problem 2
